@@ -136,6 +136,13 @@ Statuses:
   \`published\` is visible without an admin key. To publish, send
   \`status: "published"\` on create or update.
 
+Reading time:
+
+- When the property has the \`reading-time\` plugin enabled, posts carry a
+  read-only \`readingTime\` attribute (estimated reading time in seconds),
+  computed server-side from the body and the property locale on every save.
+  It cannot be set via create_post / update_post.
+
 Ids at a glance:
 
 - post, category, media → numeric id (\`propertypostId\`, \`propertycategoryId\`, \`propertymediaId\`).
