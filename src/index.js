@@ -245,36 +245,55 @@ server.tool(
 
 server.tool(
   "get_property_context",
-  "Snapshot of the property's taxonomy of content: available types, flags, taxonomies (with their terms), top categories, plus the catalog of named custom styles and block templates that can decorate a post body. Call this first so you can pick valid values before creating or updating a post.",
+  "Snapshot of the property's taxonomy of content: available types, flags, taxonomies (with their terms), top categories, plus the catalog of named custom styles and block templates that can decorate a post body. Call this first so you can pick valid values before creating or updating a post. Reads with the admin key so structural rows that carry no published post yet (a freshly configured property) are included; a `warnings` array is returned if any section could not be read — an empty section with no warning genuinely means empty.",
   {},
   async () => {
+    // Every section is read with the admin key. This tool describes the
+    // structure an author must pick values from, so it has to see rows that
+    // are not yet attached to a published post — the public key filters those
+    // out, which made a freshly configured property look completely empty.
+    const warnings = [];
+    const section = (name, promise) =>
+      promise.catch((err) => {
+        warnings.push(`${name}: ${err.message}`);
+        return { data: [] };
+      });
+    const adminGet = (path, params = {}) =>
+      get(path, params, { scope: "admin" });
+
     const [types, flags, taxonomies, categories, customstyles, blocktemplates] =
       await Promise.all([
-        get("/v1/types").catch(() => ({ data: [] })),
-        get("/v1/flags").catch(() => ({ data: [] })),
-        get("/v1/taxonomies").catch(() => ({ data: [] })),
-        get("/v1/categories", { "page[size]": 100 }).catch(() => ({
-          data: [],
-        })),
-        get("/v1/customstyles", { "page[size]": 100 }, { scope: "admin" }).catch(
-          () => ({ data: [] }),
+        section("types", adminGet("/v1/types")),
+        section("flags", adminGet("/v1/flags")),
+        section("taxonomies", adminGet("/v1/taxonomies")),
+        section(
+          "categories",
+          adminGet("/v1/categories", { "page[size]": 100 }),
         ),
-        get(
-          "/v1/blocktemplates",
-          { "page[size]": 100 },
-          { scope: "admin" },
-        ).catch(() => ({ data: [] })),
+        section(
+          "customstyles",
+          adminGet("/v1/customstyles", { "page[size]": 100 }),
+        ),
+        section(
+          "blocktemplates",
+          adminGet("/v1/blocktemplates", { "page[size]": 100 }),
+        ),
       ]);
 
     const taxList = taxonomies?.data || [];
     const termsByTax = await Promise.all(
       taxList.map((t) =>
-        get(`/v1/taxonomies/${t.id}/relationships/terms`, { "page[size]": 100 })
+        adminGet(`/v1/taxonomies/${t.id}/relationships/terms`, {
+          "page[size]": 100,
+        })
           .then((res) => ({
             taxonomy: t.id,
             terms: (res.data || []).map((term) => term.id),
           }))
-          .catch(() => ({ taxonomy: t.id, terms: [] })),
+          .catch((err) => {
+            warnings.push(`terms[${t.id}]: ${err.message}`);
+            return { taxonomy: t.id, terms: [] };
+          }),
       ),
     );
 
@@ -314,6 +333,9 @@ server.tool(
         targets: t.attributes?.targets,
       })),
     };
+
+    // Never let a failed read masquerade as "this property has none".
+    if (warnings.length) snapshot.warnings = warnings;
 
     return {
       content: [{ type: "text", text: JSON.stringify(snapshot, null, 2) }],
@@ -456,9 +478,18 @@ server.tool(
   },
 );
 
+// By design the public read path only returns a category / term / author that
+// carries at least one published post: consumer sites must not render empty
+// archive pages. The admin key bypasses that join, which is what you need
+// while configuring a property — you have to be able to read back what you
+// just created, before any article exists. Same opt-in shape as
+// `include_drafts` on list_posts: admin key, no edge cache.
+const INCLUDE_UNUSED_DESC =
+  "Use the admin key to also return rows that have no published post attached yet — needed right after creating them on a property with no articles. Defaults to false (published-only, cacheable).";
+
 server.tool(
   "list_categories",
-  "List categories. Admin key includes categories with no attached posts.",
+  "List categories. Always reads with the admin key, so categories with no attached posts are included.",
   { search: z.string().optional() },
   ({ search }) =>
     wrap(
@@ -468,11 +499,36 @@ server.tool(
     ),
 );
 
+// Both endpoints page at 10 rows by default, so a property with more than ten
+// authors / terms was silently truncated. `meta.total` in the response says how
+// many exist — compare it against the row count before concluding anything.
+const PAGE_SIZE_DESC =
+  "Rows per page (server default 10, max 100). Check `meta.total` in the response: if it exceeds the number of rows returned, page through the rest.";
+
 server.tool(
   "list_authors",
-  "List authors. Admin key includes authors with no attached posts.",
-  {},
-  () => wrap(get("/v1/authors")),
+  "List authors. By default only authors with at least one published post, going through the edge cache. Set include_unused: true to also see authors with no attached posts. Paginated — `meta.total` is the full count.",
+  {
+    include_unused: z.boolean().optional().describe(INCLUDE_UNUSED_DESC),
+    page_size: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe(PAGE_SIZE_DESC),
+    page_number: z.number().int().min(1).optional(),
+  },
+  ({ include_unused, page_size, page_number }) => {
+    const params = {};
+    if (page_size) params["page[size]"] = page_size;
+    if (page_number) params["page[number]"] = page_number;
+    return wrap(
+      get("/v1/authors", params, {
+        scope: include_unused ? "admin" : "public",
+      }),
+    );
+  },
 );
 
 server.tool("list_taxonomies", "List taxonomies.", {}, () =>
@@ -481,9 +537,29 @@ server.tool("list_taxonomies", "List taxonomies.", {}, () =>
 
 server.tool(
   "list_terms",
-  "List terms in a taxonomy.",
-  { taxonomy: z.string() },
-  ({ taxonomy }) => wrap(get(`/v1/taxonomies/${taxonomy}/relationships/terms`)),
+  "List terms in a taxonomy. By default only terms with at least one published post, going through the edge cache. Set include_unused: true to also see terms with no attached posts. Paginated — `meta.total` is the full count.",
+  {
+    taxonomy: z.string(),
+    include_unused: z.boolean().optional().describe(INCLUDE_UNUSED_DESC),
+    page_size: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe(PAGE_SIZE_DESC),
+    page_number: z.number().int().min(1).optional(),
+  },
+  ({ taxonomy, include_unused, page_size, page_number }) => {
+    const params = {};
+    if (page_size) params["page[size]"] = page_size;
+    if (page_number) params["page[number]"] = page_number;
+    return wrap(
+      get(`/v1/taxonomies/${taxonomy}/relationships/terms`, params, {
+        scope: include_unused ? "admin" : "public",
+      }),
+    );
+  },
 );
 
 server.tool("list_types", "List content types (admin only).", {}, () =>
@@ -652,7 +728,8 @@ server.tool(
     };
     if (input.body) attributes.body = input.body;
     if (input.flags) attributes.flags = input.flags;
-    if (input.published_at !== undefined) attributes.publishedAt = input.published_at;
+    if (input.published_at !== undefined)
+      attributes.publishedAt = input.published_at;
     if (input.due_at !== undefined) attributes.dueAt = input.due_at;
     if (input.keyphrase !== undefined) attributes.keyphrase = input.keyphrase;
     if (input.keywords !== undefined) attributes.keywords = input.keywords;
@@ -748,7 +825,7 @@ server.tool(
       .boolean()
       .optional()
       .describe(
-        "Stealth edit — skip bumping updatedAt. Use when fixing a typo or backfilling metadata that shouldn't surface the post in \"recently edited\" listings or re-trigger downstream consumers that key on updatedAt. Default false.",
+        'Stealth edit — skip bumping updatedAt. Use when fixing a typo or backfilling metadata that shouldn\'t surface the post in "recently edited" listings or re-trigger downstream consumers that key on updatedAt. Default false.',
       ),
     keyphrase: z
       .string()
@@ -805,7 +882,8 @@ server.tool(
     if (input.flags !== undefined) attributes.flags = input.flags;
     if (input.canonical !== undefined) attributes.canonical = input.canonical;
     if (input.body !== undefined) attributes.body = input.body;
-    if (input.published_at !== undefined) attributes.publishedAt = input.published_at;
+    if (input.published_at !== undefined)
+      attributes.publishedAt = input.published_at;
     if (input.due_at !== undefined) attributes.dueAt = input.due_at;
 
     const relationships = {};
@@ -1556,7 +1634,13 @@ server.tool(
   "Read one custom style by key (admin only).",
   { key: z.string() },
   ({ key }) =>
-    wrap(get(`/v1/customstyles/${encodeURIComponent(key)}`, {}, { scope: "admin" })),
+    wrap(
+      get(
+        `/v1/customstyles/${encodeURIComponent(key)}`,
+        {},
+        { scope: "admin" },
+      ),
+    ),
 );
 
 server.tool(
@@ -1617,9 +1701,7 @@ server.tool(
   "List the per-property catalog of named block templates (admin only). Each template carries a name, a description and a list of stylable block types (`targets`) it can be applied to. Reference one from a body block via `template: '<key>'` — the rendering site decides what the variant looks like.",
   {},
   () =>
-    wrap(
-      get("/v1/blocktemplates", { "page[size]": 100 }, { scope: "admin" }),
-    ),
+    wrap(get("/v1/blocktemplates", { "page[size]": 100 }, { scope: "admin" })),
 );
 
 server.tool(
@@ -1628,7 +1710,11 @@ server.tool(
   { key: z.string() },
   ({ key }) =>
     wrap(
-      get(`/v1/blocktemplates/${encodeURIComponent(key)}`, {}, { scope: "admin" }),
+      get(
+        `/v1/blocktemplates/${encodeURIComponent(key)}`,
+        {},
+        { scope: "admin" },
+      ),
     ),
 );
 

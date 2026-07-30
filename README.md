@@ -6,11 +6,11 @@ Model Context Protocol server that exposes a Butterfly headless CMS instance to 
 
 Three env vars:
 
-| Var | Required | Meaning |
-| --- | --- | --- |
-| `PUBLIC_API_URL` | yes | Base URL of the property's Butterfly API — either `https://<propertyId>.pubbtf.eno.do` or a custom API domain. |
-| `PRIVATE_API_KEY` | yes | The property's **Private Key**. Full admin (create/edit/delete, read unpublished, admin-only endpoints). Keep it server-side. |
-| `PUBLIC_API_KEY` | no | The property's **Public Key**. Read-only, published content only. When set, read tools default to it so responses go through the edge cache. When unset, reads fall back to the Private Key — still works, just no cache. |
+| Var               | Required | Meaning                                                                                                                                                                                                                   |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_API_URL`  | yes      | Base URL of the property's Butterfly API — either `https://<propertyId>.pubbtf.eno.do` or a custom API domain.                                                                                                            |
+| `PRIVATE_API_KEY` | yes      | The property's **Private Key**. Full admin (create/edit/delete, read unpublished, admin-only endpoints). Keep it server-side.                                                                                             |
+| `PUBLIC_API_KEY`  | no       | The property's **Public Key**. Read-only, published content only. When set, read tools default to it so responses go through the edge cache. When unset, reads fall back to the Private Key — still works, just no cache. |
 
 Both keys come from the Settings page of the Butterfly app.
 
@@ -119,25 +119,30 @@ Mind the security: `.mcp.json` is typically committed, so don't put secrets in i
 
 Same `.mcp.json` shape, different file path depending on the editor:
 
-| Client | File |
-| --- | --- |
-| Claude Code | `<project>/.mcp.json` |
-| Cursor | `<project>/.cursor/mcp.json` |
-| VS Code / Copilot Chat | `<project>/.vscode/mcp.json` |
-| Claude Desktop | global only: `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Client                 | File                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| Claude Code            | `<project>/.mcp.json`                                                          |
+| Cursor                 | `<project>/.cursor/mcp.json`                                                   |
+| VS Code / Copilot Chat | `<project>/.vscode/mcp.json`                                                   |
+| Claude Desktop         | global only: `~/Library/Application Support/Claude/claude_desktop_config.json` |
 
 For Claude Desktop, register distinct entries per property (`butterfly-site1`, `butterfly-site2`, …) rather than one shared config — Desktop has no per-project scope.
 
 ## Tools
 
 ### Reads (shape follows the Butterfly API GET endpoints)
+
 - `list_posts` — filter by status / category / author / type / flag / search query.
 - `get_post` — full post incl. body. Admin key returns unpublished posts.
 - `list_medias` — filter by type / search.
 - `list_categories`, `list_authors`, `list_taxonomies`, `list_terms`.
 - `list_types`, `list_flags`, `list_feeds`, `list_custom_settings` (admin only).
+- `get_property_context` — one-call snapshot of types / flags / taxonomies + terms / categories / custom styles / block templates. Reads with the admin key so a property configured but not yet populated is reported truthfully; any section it could not read is listed in `warnings` rather than shown as empty.
+
+> The public read path deliberately hides a category, term or author that has no published post attached, so consumer sites never render an empty archive page. `list_authors` and `list_terms` therefore return nothing on a property with no articles yet — pass `include_unused: true` to read back what you just created (admin key, cache bypass), the same way `include_drafts` works on `list_posts`. Both are also paginated at 10 rows by default: compare the row count against `meta.total` and use `page_size` / `page_number`.
 
 ### Content writes
+
 - `create_post` — optional `body` is a butterfly block array; converted to the semantic editor shape server-side so a human can continue in the semantic editor.
 - `update_post` — change any field; if `body` changes a new fs revision is created.
 - `delete_post`.
@@ -145,6 +150,7 @@ For Claude Desktop, register distinct entries per property (`butterfly-site1`, `
 - `update_media`, `delete_media`.
 
 ### Structural writes
+
 - `create_category` / `update_category` / `delete_category` (ids are numeric `propertycategoryId`).
 - `create_author` / `update_author` / `delete_author` (keyed on slug).
 - `create_taxonomy` / `update_taxonomy` / `delete_taxonomy` (slug).
