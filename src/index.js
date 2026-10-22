@@ -590,7 +590,13 @@ server.tool(
     title: z
       .string()
       .describe(
-        "Post title. Required. The slug is generated from it and immutable.",
+        "Post title. Required. Unless `slug` is given, the slug is derived from it and follows the title until publication.",
+      ),
+    slug: z
+      .string()
+      .optional()
+      .describe(
+        "URL slug chosen by the caller (normalised: lowercase, dashes, Latin letters). Kept as is: the CMS no longer derives it from the title. Use it for titles in a non-Latin script (Japanese) or a stable URL.",
       ),
     resume: z
       .string()
@@ -718,6 +724,7 @@ server.tool(
   (input) => {
     const attributes = {
       title: input.title,
+      slug: input.slug,
       resume: input.resume,
       type: input.type,
       status: input.status,
@@ -770,6 +777,13 @@ server.tool(
   {
     post_id: z.number().int(),
     title: z.string().optional(),
+    slug: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "New URL slug, kept as is (also on a published post); null hands it back to the CMS, which then derives it from the title until publication.",
+      ),
     resume: z.string().optional(),
     type: z
       .string()
@@ -880,6 +894,7 @@ server.tool(
       if (input[k] !== undefined) attributes[k] = input[k];
     }
     if (input.flags !== undefined) attributes.flags = input.flags;
+    if (input.slug !== undefined) attributes.slug = input.slug;
     if (input.canonical !== undefined) attributes.canonical = input.canonical;
     if (input.body !== undefined) attributes.body = input.body;
     if (input.published_at !== undefined)
