@@ -162,7 +162,8 @@ Custom fields:
   setting" definition registered on the property. Run
   \`list_custom_settings\` to see the defined keys and their expected
   types (string / multiline / dropdown / multiplechoice / color /
-  date), grouped by \`target\`. Targets: \`general\` (property-wide,
+  date / media: one media of the library, written as its id or
+  { type, id }), grouped by \`target\`. Targets: \`general\` (property-wide,
   set via \`update_property\`), \`post\`, \`term\`, \`category\`,
   \`author\`, \`media\`. The server validates every value you send
   against its definition — unknown keys or wrong-typed values are
@@ -1523,7 +1524,7 @@ server.tool(
     settings: z
       .record(z.any())
       .describe(
-        'Field definition. Supported { type: "string" | "multiline" | "dropdown" | "multiplechoice" | "color" | "date" }. dropdown and multiplechoice require { choices: [...] }.',
+        'Field definition. Supported { type: "string" | "multiline" | "dropdown" | "multiplechoice" | "color" | "date" | "media" }. dropdown and multiplechoice require { choices: [...] }. "media" holds one media of the library (optional { mediaTypes: ["image" | "video" | "audio"] } narrows the kinds); its value is { type, id } with the media id, or the bare id.',
       ),
     key: z
       .string()
@@ -1547,7 +1548,7 @@ server.tool(
       .record(z.any())
       .optional()
       .describe(
-        'New field definition. Supported { type: "string" | "multiline" | "dropdown" | "multiplechoice" | "color" | "date" }; dropdown/multiplechoice require { choices: [...] }.',
+        'New field definition. Supported { type: "string" | "multiline" | "dropdown" | "multiplechoice" | "color" | "date" | "media" }; dropdown/multiplechoice require { choices: [...] }. "media" holds one media of the library (optional { mediaTypes: ["image" | "video" | "audio"] } narrows the kinds); its value is { type, id } with the media id, or the bare id.',
       ),
   },
   (input) => {
